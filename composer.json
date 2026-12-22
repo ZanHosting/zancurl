@@ -1,0 +1,35 @@
+{
+  "name": "zanhosting/zancurl",
+  "description": "HTTPS-by-default cURL client for PHP with streaming, pooling and public-destination pinning.",
+  "homepage": "https://zanhosting.com/",
+  "type": "library",
+  "license": "Apache-2.0",
+  "authors": [
+    {
+      "name": "ZanHosting Corporation",
+      "homepage": "https://zanhosting.com/"
+    }
+  ],
+  "require": {
+    "php": ">=8.5",
+    "ext-ctype": "*",
+    "ext-curl": "*",
+    "ext-filter": "*",
+    "ext-json": "*",
+    "zanhosting/zancache": "^0.1",
+    "zanhosting/zandns": "^0.1"
+  },
+  "autoload": {
+    "psr-4": {
+      "ZanHosting\\ZanCurl\\": ""
+    }
+  },
+  "extra": {
+    "branch-alias": {
+      "dev-main": "0.1.x-dev"
+    }
+  },
+  "config": {
+    "sort-packages": true
+  }
+}
