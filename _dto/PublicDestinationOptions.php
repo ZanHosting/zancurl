@@ -5,11 +5,10 @@ declare(strict_types=1);
 namespace ZanHosting\ZanCurl\_dto;
 
 /**
- * Where a request limited to public destinations goes, or why it is not
- * sent: `refused` when the destination is not a public one (not https
- * on port 443, an address in place of a hostname, a hostname that
- * resolves to an address that is not public), false when its hostname
- * could not be resolved.
+ * Result of validating a public-destination-only request target. `refused` is
+ * true when the target is disallowed (not HTTPS on port 443, a literal IP
+ * address, or a hostname resolving to a non-public address), and false when
+ * the hostname simply could not be resolved.
  */
 final readonly class PublicDestinationOptions
 {
@@ -32,7 +31,7 @@ final readonly class PublicDestinationOptions
         );
     }
 
-    /** Not sent: the destination is not a public one. */
+    /** Blocked because the destination is not a public address. */
     public static function refused(string $errorMessage): self
     {
         return new self(
@@ -43,7 +42,7 @@ final readonly class PublicDestinationOptions
         );
     }
 
-    /** Not sent: its hostname could not be resolved to any address. */
+    /** Failed because the hostname could not be resolved to any address. */
     public static function unresolved(string $errorMessage): self
     {
         return new self(

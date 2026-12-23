@@ -10,12 +10,12 @@ enum CurlRequestType
     case POST_MULTIPART;
     case POST_URLENCODED;
     case POST_JSON;
-    /** A JSON body sent as PATCH: it changes only the fields it names. */
+    /** Sends a JSON body with PATCH to partially update the resource. */
     case PATCH_JSON;
-    /** A JSON body sent as PUT: it replaces what the resource holds with what it names. */
+    /** Sends a JSON body with PUT to replace the resource. */
     case PUT_JSON;
     case POST_BINARY;
-    /** Raw bytes sent as PUT: they replace what the resource holds. */
+    /** Sends raw bytes with PUT to replace the resource. */
     case PUT_BINARY;
     case DELETE;
 }

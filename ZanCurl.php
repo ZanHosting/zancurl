@@ -105,14 +105,13 @@ use const JSON_UNESCAPED_SLASHES;
 use const JSON_UNESCAPED_UNICODE;
 
 /**
- * HTTP requests through the cURL extension: GET, DELETE, the POST
- * kinds (multipart, urlencoded, JSON, binary), and JSON or binary PATCH
- * and PUT, with custom headers and cURL
- * options. Defaults to verified HTTPS with redirects disabled; a caller
- * allows HTTP, redirects or unverified TLS through customOptions.
- * A request limited to public destinations resolves the host itself,
- * keeping the checked addresses in the cache it was given, or the one
- * ZanCacheDetector finds.
+ * Sends HTTP requests using the cURL extension: GET, DELETE, POST (multipart,
+ * urlencoded, JSON, binary), and JSON/binary PATCH and PUT, with support for
+ * custom headers and cURL options. Defaults to verified HTTPS with redirects
+ * disabled; callers may allow HTTP, redirects, or unverified TLS via
+ * customOptions. Public-destination-only requests resolve the hostname
+ * themselves and cache the validated addresses in the provided cache (or the
+ * one returned by ZanCacheDetector).
  * Usage:
  *  - $curl = new ZanCurl();
  *  - $response = $curl->sendRequest($url, $requestType, $postFields);
@@ -121,7 +120,7 @@ class ZanCurl
 {
     private const int PUBLIC_DNS_CACHE_MIN_SEC = 30;
     private const int PUBLIC_DNS_CACHE_MAX_SEC = 600;
-    /** Followed by the hostname alone, so nothing else of a URL, which may be a signed address, is kept. */
+    /** Keyed by hostname only so query strings (which may hold signed URLs or tokens) are never cached. */
     private const string PUBLIC_DESTINATION_CACHE_PREFIX = 'ZanCURL:public-destination:v2:';
 
     private array $returnHeaders = [];
@@ -133,7 +132,7 @@ class ZanCurl
 
     private CurlHandle $curl;
 
-    /** Where this process reaches the hostnames it serves itself; none until connectHostsThrough(). */
+    /** Connector used to reach locally served hostnames; null until connectHostsThrough() is called. */
     private static ?HostConnector $hostConnector = null;
 
     public function __construct(
@@ -147,11 +146,11 @@ class ZanCurl
     }
 
     /**
-     * Send this process's HTTPS requests to the hostnames `$connector`
-     * names to the address it gives instead, keeping each hostname in the
-     * Host header: a server's calls to sites it serves itself then reach
-     * it directly, through the connector's own certificates. Set once, at
-     * start. A request limited to public destinations is never connected.
+     * Routes HTTPS requests for hostnames matched by `$connector` to the
+     * connector's target address while keeping the original hostname in the
+     * Host header, so locally served sites connect directly with the
+     * connector's certificates. Call once at startup. Public-destination-only
+     * requests bypass the connector.
      */
     public static function connectHostsThrough(HostConnector $connector): void
     {
@@ -159,9 +158,8 @@ class ZanCurl
     }
 
     /**
-     * Whether this process sends an HTTPS request to `$host` through its
-     * connector (connectHostsThrough()) rather than to the host's own
-     * address: true for a hostname it serves itself.
+     * Returns true if HTTPS requests to `$host` are routed through the
+     * registered HostConnector instead of connecting directly.
      */
     public static function connects(string $host): bool
     {
@@ -178,13 +176,12 @@ class ZanCurl
      * @param callable|null $streamCallback Must return received bytes or zero
      *     to stop streaming.
      * @param int $maxReturnBytes Ignored if $streamCallback is set.
-     * @param bool $publicDestinationOnly True unless you pass false. Resolve,
-     *     validate, and pin the destination to public IP addresses only (HTTPS
-     *     on port 443, a DNS name, no proxy, no HostConnector). Redirects are
-     *     never followed, in either setting. Pass false by name for a service of your own at an
-     *     internal address.
-     *     A destination refused for what it is says so in the response
-     *     (CurlResponse::$destinationRefused).
+     * @param bool $publicDestinationOnly Defaults to true: resolve, validate,
+     *     and pin the destination to public IP addresses only (HTTPS on port
+     *     443, a DNS hostname, no proxy, no HostConnector). Redirects are
+     *     never followed in either mode. Pass false explicitly for internal
+     *     services. Blocked destinations set
+     *     CurlResponse::$destinationRefused.
      *
      * @return CurlResponse
      */
@@ -216,7 +213,7 @@ class ZanCurl
         );
     }
 
-    /** `$request`, sent and waited for. */
+    /** Sends `$request` synchronously and returns its response. */
     public function send(#[SensitiveParameter] CurlRequest $request): CurlResponse
     {
         $refused = $this->prepare(request: $request);
@@ -235,21 +232,19 @@ class ZanCurl
                 returned: is_string(value: $exec) ? $exec : null,
             );
         } finally {
-            // A callback that throws ends curl_exec() early; its exception goes on, and the callbacks still go.
+            // A throwing callback aborts curl_exec(); let the exception propagate after releasing callbacks.
             $this->release();
         }
         return $response;
     }
 
     /**
-     * Send the requests `$next` gives, at most `$atOnce` at the same time:
-     * as each one ends, `$onResponse` is handed it with its response, and
-     * the next one is sent in its place, until `$next` gives null and the
-     * last has ended. `$onResponse` may give a request of its own to send
-     * before the next one `$next` gives, even once `$next` has given null,
-     * such as the same request sent again without what the server could
-     * not take. Each request has a handle of its own; the cache is the one
-     * public destinations are checked with.
+     * Runs requests returned by `$next` concurrently, up to `$atOnce` in
+     * flight at a time. As each completes, `$onResponse` receives the request
+     * and response and may return a follow-up request to prioritize ahead of
+     * `$next` (even after `$next` returns null, such as retrying without an
+     * unsupported field). Each request uses its own cURL handle; `$cache` is
+     * used for public-destination DNS validation.
      *
      * @param Closure(): ?CurlRequest $next
      * @param Closure(CurlRequest, CurlResponse): ?CurlRequest $onResponse
@@ -261,12 +256,12 @@ class ZanCurl
         ?ZanCache $cache = null,
     ): void {
         $multi = curl_multi_init();
-        /** @var array<int, self> $sending By their handle's object id. */
+        /** @var array<int, self> $sending Keyed by cURL handle object id. */
         $sending = [];
-        /** @var array<int, CurlRequest> $requests By their handle's object id. */
+        /** @var array<int, CurlRequest> $requests Keyed by cURL handle object id. */
         $requests = [];
         $exhausted = false;
-        /** @var list<CurlRequest> $followUps What `$onResponse` gave, sent first. */
+        /** @var list<CurlRequest> $followUps Follow-up requests returned by `$onResponse`, sent first. */
         $followUps = [];
         $fill = static function () use (
             &$sending,
@@ -343,8 +338,8 @@ class ZanCurl
     }
 
     /**
-     * Set this handle's options for `$request`, forgetting the previous
-     * one's; a response saying why when it can't be sent.
+     * Configures this handle for `$request`, clearing previous state. Returns
+     * an error CurlResponse if the request is rejected before sending.
      */
     private function prepare(
         #[SensitiveParameter] CurlRequest $request,
@@ -354,7 +349,7 @@ class ZanCurl
         $postFields = $request->postFields;
         $binaryPayload = $request->binaryPayload;
         $publicDestinationOnly = $request->publicDestinationOnly;
-        // Answered only when the request is refused here, before anything is sent.
+        // Used only if the request is rejected locally before anything is sent.
         $curlResponse = new CurlResponse(requestNeverSent: true);
         $this->streamCallback = $request->streamCallback;
         $this->maxReturnBytes = $request->maxReturnBytes;
@@ -445,7 +440,8 @@ class ZanCurl
                     $options[CURLOPT_POSTFIELDS] = $binaryPayload;
                     break;
                 }
-                // Curl reads the body from the file as it sends it, a buffer at a time, and is told its length so it is not sent in chunks. PHP's curl has no option for a POST body's length, so it is sent as an upload, whose method is named below (PUT's is set further down).
+                // Stream the file in chunks with a known length instead of chunked encoding.
+                // PHP's curl extension has no POST length option, so send it as an upload with a custom method.
                 $binaryFile->rewind();
                 unset($options[CURLOPT_POST]);
                 $options[CURLOPT_UPLOAD] = true;
@@ -456,7 +452,7 @@ class ZanCurl
                     mixed $stream,
                     int $length,
                 ) use ($binaryFile): string {
-                    // An empty string tells curl the body has ended.
+                    // Returning an empty string tells cURL the upload body is complete.
                     $read = $binaryFile->eof()
                         ? false
                         : $binaryFile->fread(
@@ -466,10 +462,10 @@ class ZanCurl
                 };
                 break;
             case CurlRequestType::DELETE:
-                // No body: its method is set below.
+                // No body; method is set via CURLOPT_CUSTOMREQUEST below.
                 break;
         }
-        // A method curl has no option of its own for: its body, if any, is sent as a POST's is.
+        // Methods without a dedicated cURL option use CURLOPT_CUSTOMREQUEST.
         $method = match ($requestType) {
             CurlRequestType::PATCH_JSON => 'PATCH',
             CurlRequestType::PUT_JSON, CurlRequestType::PUT_BINARY => 'PUT',
@@ -492,7 +488,8 @@ class ZanCurl
         }
         $options[CURLOPT_URL] = $connected->url ?? $url;
         $connectorHeaders = $connector === null ? [] : $connector->headers();
-        // A request to a hostname the connector serves carries its headers, which win over the request's own of the same name: also one limited to public destinations, which is not connected but goes out to the hostname's own address and comes back in.
+        // Attach connector headers (overriding caller headers) for any managed hostname,
+        // including public-destination-only requests that route to the public IP address.
         $carriesConnectorHeaders =
             $connectorHeaders !== []
             && (
@@ -543,9 +540,8 @@ class ZanCurl
     }
 
     /**
-     * The response to the request this handle just ran: `$curlError` and
-     * its code `$curlErrorCode` when curl failed, `$returned` when it handed the body back instead of
-     * to the write function.
+     * Builds a CurlResponse for the completed transfer using `$curlError` and
+     * `$curlErrorCode` on failure, or `$returned` when cURL returned the body directly.
      */
     private function responseOf(
         ?string $curlError,
@@ -553,19 +549,19 @@ class ZanCurl
         ?string $returned,
     ): CurlResponse {
         $curlResponse = new CurlResponse();
-        // A transfer that broke off after its headers still came with them.
+        // Preserve headers received even if the transfer failed partway through the body.
         $curlResponse->headers = $this->returnHeaders;
         if ($curlError !== null) {
             $curlResponse->timedOut =
                 $curlErrorCode
                 === CURLE_OPERATION_TIMEDOUT;
-            // Failures before a connection could carry the request; a timeout may come after it was sent.
+            // Only errors before sending guarantee the server never received the request; timeouts may happen after send.
             $curlResponse->requestNeverSent = match ($curlErrorCode) {
                 CURLE_COULDNT_RESOLVE_PROXY,
                 CURLE_COULDNT_RESOLVE_HOST,
                 CURLE_COULDNT_CONNECT,
                 CURLE_SSL_CONNECT_ERROR,
-                // 60, libcurl's CURLE_PEER_FAILED_VERIFICATION, under the only name PHP gives it.
+                // Value 60 (libcurl's CURLE_PEER_FAILED_VERIFICATION) under the only constant name PHP exposes.
                 CURLE_SSL_CACERT,
                     => true,
                 default => false,
@@ -596,7 +592,7 @@ class ZanCurl
         return $curlResponse;
     }
 
-    /** Whether `$url` names a hostname the connector serves, whatever its scheme and port. */
+    /** Returns true if `$url`'s hostname is managed by `$connector`, regardless of scheme or port. */
     private static function connectorServes(
         #[SensitiveParameter] string $url,
         HostConnector $connector,
@@ -610,9 +606,9 @@ class ZanCurl
     }
 
     /**
-     * Where an HTTPS request on the default port goes through the
-     * connector, path and query kept; null when the connector leaves its
-     * hostname alone or the URL is not one it connects.
+     * Rewrites an HTTPS default-port URL to go through `$connector` while
+     * preserving the path, query, and Host header. Returns null if the URL
+     * is not eligible or the connector does not manage the host.
      */
     private function connectedUrl(
         #[SensitiveParameter] string $url,
@@ -654,13 +650,11 @@ class ZanCurl
     }
 
     /**
-     * Where a request limited to public destinations goes: its URL, once
-     * its form is checked (https on port 443, a hostname rather than an
-     * address), with the public addresses its hostname resolves to,
-     * pinned for curl. The addresses are cached by the hostname alone, so
-     * nothing else of the URL, which may be a signed address, is kept,
-     * and every URL is checked and sent in the same normalized form,
-     * whose hostname is the one pinned.
+     * Validates a public-destination-only URL (HTTPS on port 443, hostname
+     * rather than IP literal) and resolves it to pinned public IP addresses.
+     * Results are cached by hostname only so signed URLs or tokens in query
+     * strings are never stored, and the normalized URL is sent with that
+     * hostname pinned in cURL.
      */
     private function publicDestinationOptions(
         #[SensitiveParameter] string $url,
@@ -691,7 +685,7 @@ class ZanCurl
                 errorMessage: 'may only use port 443.',
             );
         }
-        // An IPv6 address comes in brackets.
+        // Strip brackets around IPv6 literals before validating.
         $address = trim(string: $host, characters: '[]');
         if (filter_var(value: $address, filter: FILTER_VALIDATE_IP) !== false) {
             return PublicDestinationOptions::refused(
@@ -700,7 +694,7 @@ class ZanCurl
         }
 
         $cacheKey = self::PUBLIC_DESTINATION_CACHE_PREFIX . $host;
-        // The cache is found only for the first public request, when none was given.
+        // Lazily detect a cache on the first public-destination request if none was provided.
         $this->cache ??= ZanCacheDetector::detect();
         /** @var string|null $cachedResolveEntry */
         $cachedResolveEntry = $this->cache->get(key: $cacheKey);
@@ -950,17 +944,13 @@ class ZanCurl
     }
 
     /**
-     * Drop the handle's callbacks once its answer is read. The write and
-     * header callbacks refer back to this object, so while they are set,
-     * the object, its handle and the connection the handle keeps open
-     * form a cycle that only PHP's cycle collector frees: a long-lived
-     * worker kept the handles and open connections of about 1,400 HTTP
-     * requests (some 4,200 file descriptors, measured 2026-12-06) until a
-     * collection ran. Dropped, the object goes as soon as nothing names
-     * it. A progress function a caller set goes too, as it may hold what
-     * refers back. curl_reset() would not do, as it keeps
-     * the callbacks. The answer's headers and body stay readable, and the
-     * next request sets the callbacks again.
+     * Releases cURL callbacks after a response is read. The write and header
+     * callbacks reference `$this`, creating a cycle with the handle and open
+     * connection that otherwise waits for PHP's cycle collector (a long-lived
+     * worker retained ~1,400 requests / ~4,200 file descriptors measured on
+     * 2026-12-06). Clearing them lets the object free immediately; curl_reset()
+     * alone keeps callbacks attached. Headers and body remain readable until
+     * the next request.
      */
     private function release(): void
     {
@@ -974,8 +964,8 @@ class ZanCurl
     }
 
     /**
-     * Forget the previous request's handle options and answer. The write
-     * and header callbacks fill these again while curl_exec() runs.
+     * Resets handle options and clears the previous response state. Callbacks
+     * repopulate these fields during the next curl_exec().
      */
     private function clearPreviousResponse(): void
     {
@@ -987,10 +977,8 @@ class ZanCurl
     }
 
     /**
-     * Write callback for CURLOPT_WRITEFUNCTION: keeps the body, up to
-     * maxReturnBytes, or hands each chunk to the stream callback.
-     *
-     * libcurl passes the handle.
+     * Write callback for CURLOPT_WRITEFUNCTION: buffers the response body up
+     * to maxReturnBytes, or forwards each chunk to the stream callback.
      */
     private function customWriteFunction(CurlHandle $curl, string $data): int
     {

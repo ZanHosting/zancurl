@@ -10,8 +10,8 @@ use SplFileObject;
 use ZanHosting\ZanCurl\_enum\CurlRequestType;
 
 /**
- * One request ZanCurl sends, as ZanCurl::sendRequest() takes it: kept
- * whole so several can be sent at once (ZanCurl::sendPooled()).
+ * Represents a single HTTP request accepted by ZanCurl::sendRequest(), packaged
+ * so multiple requests can be executed concurrently via ZanCurl::sendPooled().
  */
 final readonly class CurlRequest
 {
@@ -19,13 +19,13 @@ final readonly class CurlRequest
      * @param array<array-key, mixed>|null $postFields
      * @param array<int, mixed> $customOptions
      * @param array<string, string> $customHeaders
-     * @param (Closure(string): int)|null $streamCallback Handed each chunk; returns its length, or zero to stop.
+     * @param (Closure(string): int)|null $streamCallback Receives each body chunk; return its byte length, or 0 to abort.
      * @param int $maxReturnBytes Ignored if `$streamCallback` is set.
-     * @param bool $publicDestinationOnly True unless false is passed: resolve, validate, and pin the destination to public IP addresses only (HTTPS on port 443, a DNS name, no proxy, no HostConnector). Redirects are never followed, in either setting. Pass false by name for a service at an internal address.
-     * @param SplFileObject|null $binaryFile For a binary request in place of `$binaryPayload`: its bytes are read from the file's start as curl sends them, so a large body is never held whole.
+     * @param bool $publicDestinationOnly Defaults to true: resolve, validate, and pin the destination to public IP addresses only (HTTPS on port 443, a DNS hostname, no proxy, no HostConnector). Redirects are never followed in either mode. Pass `publicDestinationOnly: false` by name for an internal service.
+     * @param SplFileObject|null $binaryFile Optional file stream used instead of `$binaryPayload` so large binary bodies are not buffered in memory.
      */
     public function __construct(
-        /** May hold a credential, such as a signed address or a token in its query. */ #[SensitiveParameter]
+        /** May contain credentials such as a signed URL or a token in the query string. */ #[SensitiveParameter]
         public string $url,
         public CurlRequestType $requestType = CurlRequestType::GET,
         public ?array $postFields = null,

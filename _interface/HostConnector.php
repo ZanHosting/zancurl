@@ -5,36 +5,31 @@ declare(strict_types=1);
 namespace ZanHosting\ZanCurl\_interface;
 
 /**
- * Where a process reaches some hostnames instead of their own address:
- * a server that serves those hostnames itself reaches them directly,
- * without going out to the internet and back in (ZanCurl::connectHostsThrough()).
+ * Overrides how this process reaches selected hostnames so requests to hosts
+ * served locally connect directly instead of round-tripping through the
+ * internet (registered with ZanCurl::connectHostsThrough()).
  */
 interface HostConnector
 {
     /**
-     * The base URL (scheme, host and port, no path) an HTTPS request to
-     * `$host` on its default port goes to instead, its path and query kept
-     * and `$host` sent as its Host header; null to reach it as usual.
+     * Returns the base URL (scheme, host, and port—no path) used instead of
+     * connecting to `$host` on default HTTPS port 443, keeping the path, query,
+     * and original Host header; returns null to connect normally.
      */
     public function baseUrlFor(string $host): ?string;
 
     /**
-     * The cURL options a request it connects is sent with: the client
-     * certificate the base URL asks for, the authority its server's
-     * certificate chains to, and any TLS version or key exchange groups
-     * the connection is held to.
+     * Returns cURL options applied to connected requests (client certificate,
+     * CA bundle, and any required TLS version or key-exchange constraints).
      *
      * @return array<int, int|string>
      */
     public function curlOptions(): array;
 
     /**
-     * The headers every request to a hostname it serves carries, by name,
-     * beside and over the request's own: what the server needs to know
-     * which of its services the request is for; none when it needs
-     * nothing. A request limited to public destinations, which is never
-     * connected and reaches the hostname at its own address, carries
-     * them too.
+     * Returns headers added to every request targeting a managed hostname
+     * (overriding matching caller headers), including public-destination-only
+     * requests that still route directly to the host's public IP address.
      *
      * @return array<string, string>
      */

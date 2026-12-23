@@ -1,6 +1,6 @@
 {
   "name": "zanhosting/zancurl",
-  "description": "HTTPS-by-default cURL client for PHP with streaming, pooling and public-destination pinning.",
+  "description": "HTTPS-by-default cURL client for PHP with streaming, pooling, and public-destination pinning.",
   "homepage": "https://zanhosting.com/",
   "type": "library",
   "license": "Apache-2.0",

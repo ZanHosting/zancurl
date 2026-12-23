@@ -7,13 +7,12 @@ namespace ZanHosting\ZanCurl\_interface;
 use SensitiveParameter;
 
 /**
- * A source of access tokens that an API client tells when the API
- * refused one of its tokens before the token's end (a 401), so that the
- * source can forget it and get a new one rather than keep sending it
- * until it runs out. The source decides how often it acts on that.
+ * An AccessTokenSource that an API client can notify when a token is rejected
+ * with 401 before expiration, allowing the source to discard it and fetch a
+ * fresh one. Rate-limiting or debouncing of drops is up to the implementation.
  */
 interface DroppableAccessTokenSource extends AccessTokenSource
 {
-    /** The API refused `$token`, which accessToken() gave. */
+    /** Called when the API rejects a `$token` returned by accessToken(). */
     public function dropRefused(#[SensitiveParameter] string $token): void;
 }

@@ -44,7 +44,7 @@ $contentType = $response->header('content-type');
 
 ### Public-destination pinning
 
-`publicDestinationOnly` is `true` by default, so `ZanCurl` connects only to public destinations. It verifies that the URL uses HTTPS on port 443 with a DNS hostname (not an IP literal), resolves the hostname through `ZanDns`, checks that every resolved address is a global non-multicast IP, bypasses proxies, skips `HostConnector` rewrites, and pins the validated IP addresses with `CURLOPT_RESOLVE`. This default protects your service when a URL comes from untrusted or user-supplied input. Redirects are never followed, regardless of this setting. **If you need to call your own service at a private or internal address, pass `publicDestinationOnly: false` by name.**
+`publicDestinationOnly` is `true` by default, so `ZanCurl` connects only to public destinations. It verifies that the URL uses HTTPS on port 443 with a DNS hostname (not an IP literal), resolves the hostname through `ZanDns`, checks that every resolved address is a global non-multicast IP, bypasses proxies, skips `HostConnector` rewrites, and pins the validated IP addresses with `CURLOPT_RESOLVE`. This default protects your service when a URL comes from untrusted or user-supplied input. Redirects are never followed, regardless of this setting. **If you need to call your own service at a private or internal address, explicitly pass `publicDestinationOnly: false`.**
 
 ```php
 <?php
@@ -56,14 +56,14 @@ use ZanHosting\ZanCurl\ZanCurl;
 $curl = new ZanCurl(cache: $cache);
 $response = $curl->sendRequest(
     url: $userSuppliedUrl,
-    publicDestinationOnly: true, // the default, written out
+    publicDestinationOnly: true, // default; shown explicitly
 );
 
 if ($response->destinationRefused) {
     // Rejected because the destination was not a public HTTPS host.
 }
 
-// Your own service at an internal address: say so by name.
+// Explicitly opt out when calling an internal service:
 $internal = $curl->sendRequest(
     url: 'https://billing.internal.example/status',
     publicDestinationOnly: false,
@@ -104,7 +104,7 @@ Call `ZanCurl::connectHostsThrough($connector)` once at startup with a `HostConn
 
 ### Access tokens for API clients
 
-`_interface\AccessTokenSource` (`accessToken(): ?string`, returning `null` when no credential is available) supplies a bearer credential (either a refreshed access token or a static key) to a program calling an API through `ZanCurl`. `_interface\DroppableAccessTokenSource` extends it with `dropRefused($token)` so an API client can tell the source when a server rejects a token with HTTP 401 before it expires, allowing the source to forget the token and fetch a new one instead of reusing it. Any class of your own that implements the interface works with clients built on `zancurl`, such as `zanhosting/zankms`.
+`_interface\AccessTokenSource` (`accessToken(): ?string`, returning `null` when no credential is available) supplies a bearer credential (either a refreshed access token or a static key) to a client calling an API through `ZanCurl`. `_interface\DroppableAccessTokenSource` extends it with `dropRefused($token)` so an API client can notify the source when a server rejects a token with HTTP 401 before expiration, allowing the source to discard the token and fetch a fresh one instead of reusing it. Any class implementing this interface works with clients built on `zancurl`, such as `zanhosting/zankms`.
 
 ## Main components
 
