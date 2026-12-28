@@ -10,6 +10,14 @@ By default, every request requires HTTPS with peer and host verification enabled
 composer require zanhosting/zancurl
 ```
 
+ZanHosting's PHP libraries are released together under one version number, and libraries that use each other must have the same version. Update them all at once, because Composer can leave a library unchanged when you name only that one:
+
+```sh
+composer update "zanhosting/*"
+```
+
+Versions follow [Calendar Versioning](https://calver.org) as year, month, and count: `2026.12.0` is the first version of December 2026. Code that works with one version keeps working with every later version of the same year, unless a security fix makes a change unavoidable. Anything marked `@internal` can change in any version.
+
 Requires PHP 8.5 or newer with the extensions `ctype`, `curl`, `filter`, `hash`, and `json`.
 
 ## Usage
@@ -28,7 +36,7 @@ $curl = new ZanCurl();
 $response = $curl->sendRequest(
     url: 'https://api.example.com/v1/items',
     requestType: CurlRequestType::POST_JSON,
-    postFields: ['name' => 'Widget'],
+    fields: ['name' => 'Widget'],
     customHeaders: ['Authorization' => 'Bearer ' . $token],
 );
 
@@ -40,11 +48,12 @@ if ($response->isError()) {
 $status = $response->httpStatusCode;
 $body = $response->body;
 $contentType = $response->header('content-type');
+$maxAge = $response->maxAgeSeconds(); // Cache-Control max-age, or 0
 ```
 
 ### Public-destination pinning
 
-`publicDestinationOnly` is `true` by default, so `ZanCurl` connects only to public destinations. It verifies that the URL uses HTTPS on port 443 with a DNS hostname (not an IP literal), resolves the hostname through `ZanDns`, checks that every resolved address is a global non-multicast IP, bypasses proxies, skips `HostConnector` rewrites, and pins the validated IP addresses with `CURLOPT_RESOLVE`. This default protects your service when a URL comes from untrusted or user-supplied input. Redirects are never followed, regardless of this setting. **If you need to call your own service at a private or internal address, explicitly pass `publicDestinationOnly: false`.**
+`publicAddressesOnly` is `true` by default, so `ZanCurl` connects only to public destinations. It verifies that the URL uses HTTPS on port 443 with a DNS hostname (not an IP literal), resolves the hostname through `ZanDns`, checks that every resolved address is a global non-multicast IP, bypasses proxies, skips `HostConnector` rewrites, and pins the validated IP addresses with `CURLOPT_RESOLVE`. This default protects your service when a URL comes from untrusted or user-supplied input. Redirects are never followed, regardless of this setting. **If you need to call your own service at a private or internal address, explicitly pass `publicAddressesOnly: false`.**
 
 ```php
 <?php
@@ -56,7 +65,7 @@ use ZanHosting\ZanCurl\ZanCurl;
 $curl = new ZanCurl(cache: $cache);
 $response = $curl->sendRequest(
     url: $userSuppliedUrl,
-    publicDestinationOnly: true, // default; shown explicitly
+    publicAddressesOnly: true, // default; shown explicitly
 );
 
 if ($response->destinationRefused) {
@@ -66,7 +75,7 @@ if ($response->destinationRefused) {
 // Explicitly opt out when calling an internal service:
 $internal = $curl->sendRequest(
     url: 'https://billing.internal.example/status',
-    publicDestinationOnly: false,
+    publicAddressesOnly: false,
 );
 ```
 
@@ -100,7 +109,7 @@ ZanCurl::sendPooled(
 
 ### Internal host routing
 
-Call `ZanCurl::connectHostsThrough($connector)` once at startup with a `HostConnector` implementation to route HTTPS requests for specific hostnames to an alternate base URL while preserving the original `Host` header and attaching connector cURL options and headers. Requests with `publicDestinationOnly: true` are never rerouted, though connector headers are still attached for matching hostnames.
+Call `ZanCurl::connectHostsThrough($connector)` once at startup with a `HostConnector` implementation to route HTTPS requests for specific hostnames to an alternate base URL while preserving the original `Host` header and attaching connector cURL options and headers. Requests with `publicAddressesOnly: true` are never rerouted, though connector headers are still attached for matching hostnames.
 
 ### Access tokens for API clients
 
@@ -111,11 +120,12 @@ Call `ZanCurl::connectHostsThrough($connector)` once at startup with a `HostConn
 - `ZanCurl`: Executes single (`sendRequest()`) and pooled (`sendPooled()`) HTTPS requests with public-destination pinning and optional `HostConnector` routing.
 - `_dto\CurlRequest` and `_dto\CurlResponse`: Value objects describing outbound requests and structured HTTP responses.
 - `_enum\CurlRequestType`: Enum of supported HTTP methods and body encodings.
+- `_interface\HostConnector`: Interface for reaching selected hostnames at another base URL, registered with `ZanCurl::connectHostsThrough()`.
 - `_interface\AccessTokenSource` and `_interface\DroppableAccessTokenSource`: Interfaces for supplying bearer credentials (static keys or refreshed access tokens) to API clients and letting a client notify the source when a token is rejected with HTTP 401.
 
 ## Notes
 
-- `ZanCurl::send()` and `release()` explicitly clear cURL callbacks after each transfer so long-lived PHP workers don't accumulate reference cycles that hold sockets open.
+- `ZanCurl` clears its cURL callbacks after each transfer so long-lived PHP workers don't accumulate reference cycles that hold sockets open.
 - `CurlResponse::$requestNeverSent` is `true` only when a request failed before reaching the remote server (such as a destination refusal, DNS failure, connection failure, or TLS handshake error). Timeouts leave it `false`.
 
 ## Security, contributing, and license

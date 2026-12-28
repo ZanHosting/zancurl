@@ -9,6 +9,8 @@ namespace ZanHosting\ZanCurl\_dto;
  * true when the target is disallowed (not HTTPS on port 443, a literal IP
  * address, or a hostname resolving to a non-public address), and false when
  * the hostname simply could not be resolved.
+ *
+ * @internal
  */
 final readonly class PublicDestinationOptions
 {

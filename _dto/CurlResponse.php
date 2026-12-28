@@ -5,7 +5,13 @@ declare(strict_types=1);
 namespace ZanHosting\ZanCurl\_dto;
 
 use function array_key_last;
+use function ctype_digit;
+use function explode;
 use function is_array;
+use function is_string;
+use function stripos;
+use function substr;
+use function trim;
 
 /** Response DTO returned by ZanCURL::sendRequest(). */
 final class CurlResponse
@@ -27,8 +33,6 @@ final class CurlResponse
         /**
          * Response headers keyed by lowercase name (a string when sent once,
          * or a list of strings when repeated); empty if no response arrived.
-         * For pooled requests (ZanCurl::sendPooled()), this is the only place
-         * headers are available.
          *
          * @var array<string, string|list<string>>
          */
@@ -42,6 +46,34 @@ final class CurlResponse
         return is_array(value: $value) ? $value[array_key_last(array: $value)] ?? null : $value;
     }
 
+    /**
+     * The `max-age` of the response's Cache-Control header in seconds; 0 when
+     * it states none, or the header was sent more than once.
+     */
+    public function maxAgeSeconds(): int
+    {
+        $value = $this->headers['cache-control'] ?? null;
+        if (!is_string(value: $value)) {
+            return 0;
+        }
+        foreach (explode(separator: ',', string: $value) as $part) {
+            $part = trim(string: $part);
+            if (stripos(haystack: $part, needle: 'max-age=') !== 0) {
+                continue;
+            }
+            $seconds = trim(string: substr(string: $part, offset: 8));
+            if (ctype_digit(text: $seconds)) {
+                return (int)$seconds;
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Whether no usable answer came: the request failed, or the server
+     * answered with 500 or above. A 404, like any status below 500, is not an
+     * error here; read `$httpStatusCode` for it.
+     */
     public function isError(): bool
     {
         return $this->errorMessage !== '';

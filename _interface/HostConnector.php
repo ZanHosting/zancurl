@@ -19,19 +19,23 @@ interface HostConnector
     public function baseUrlFor(string $host): ?string;
 
     /**
-     * Returns cURL options applied to connected requests (client certificate,
-     * CA bundle, and any required TLS version or key-exchange constraints).
+     * Returns cURL options applied to a connected request to `$host` (client
+     * certificate, CA bundle, and any required TLS version or key-exchange
+     * constraints).
      *
      * @return array<int, int|string>
      */
-    public function curlOptions(): array;
+    public function curlOptions(string $host): array;
 
     /**
-     * Returns headers added to every request targeting a managed hostname
-     * (overriding matching caller headers), including public-destination-only
-     * requests that still route directly to the host's public IP address.
+     * Returns headers added to every request targeting `$host` when it is a
+     * managed hostname (overriding matching caller headers), including
+     * public-destination-only requests that still route directly to the host's
+     * public IP address. A public-destination-only request asks this before
+     * baseUrlFor(), so `$host` may be one this connector does not manage; what
+     * it returns is then not added.
      *
      * @return array<string, string>
      */
-    public function headers(): array;
+    public function headers(string $host): array;
 }

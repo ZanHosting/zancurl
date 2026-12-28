@@ -20,11 +20,9 @@ use ZanHosting\ZanCurl\_dto\PublicDestinationOptions;
 use ZanHosting\ZanCurl\_enum\CurlRequestType;
 use ZanHosting\ZanCurl\_interface\HostConnector;
 use ZanHosting\ZanDns\ZanDns;
-use function array_map;
 use function array_replace;
 use function array_shift;
 use function count;
-use function ctype_digit;
 use function curl_errno;
 use function curl_error;
 use function curl_exec;
@@ -50,6 +48,7 @@ use function is_int;
 use function is_string;
 use function json_encode;
 use function max;
+use function microtime;
 use function min;
 use function ord;
 use function rtrim;
@@ -58,7 +57,6 @@ use function str_contains;
 use function stripos;
 use function strlen;
 use function strtolower;
-use function substr;
 use function trim;
 use function ucfirst;
 use const CURLE_COULDNT_CONNECT;
@@ -71,6 +69,7 @@ use const CURLE_SSL_CONNECT_ERROR;
 use const CURLINFO_RESPONSE_CODE;
 use const CURLOPT_AUTOREFERER;
 use const CURLOPT_CONNECTTIMEOUT;
+use const CURLOPT_CONNECTTIMEOUT_MS;
 use const CURLOPT_CUSTOMREQUEST;
 use const CURLOPT_ENCODING;
 use const CURLOPT_FOLLOWLOCATION;
@@ -91,6 +90,7 @@ use const CURLOPT_RETURNTRANSFER;
 use const CURLOPT_SSL_VERIFYHOST;
 use const CURLOPT_SSL_VERIFYPEER;
 use const CURLOPT_TIMEOUT;
+use const CURLOPT_TIMEOUT_MS;
 use const CURLOPT_UPLOAD;
 use const CURLOPT_URL;
 use const CURLOPT_USERAGENT;
@@ -114,7 +114,7 @@ use const JSON_UNESCAPED_UNICODE;
  * one returned by ZanCacheDetector).
  * Usage:
  *  - $curl = new ZanCurl();
- *  - $response = $curl->sendRequest($url, $requestType, $postFields);
+ *  - $response = $curl->sendRequest($url, $requestType, $fields);
  */
 class ZanCurl
 {
@@ -158,25 +158,16 @@ class ZanCurl
     }
 
     /**
-     * Returns true if HTTPS requests to `$host` are routed through the
-     * registered HostConnector instead of connecting directly.
-     */
-    public static function connects(string $host): bool
-    {
-        return self::$hostConnector?->baseUrlFor(host: $host) !== null;
-    }
-
-    /**
      * @param string $url
      * @param CurlRequestType $requestType
-     * @param array|null $postFields
+     * @param array|null $fields
      * @param string|null $binaryPayload
      * @param array $customOptions
      * @param array $customHeaders
      * @param callable|null $streamCallback Must return received bytes or zero
      *     to stop streaming.
      * @param int $maxReturnBytes Ignored if $streamCallback is set.
-     * @param bool $publicDestinationOnly Defaults to true: resolve, validate,
+     * @param bool $publicAddressesOnly Defaults to true: resolve, validate,
      *     and pin the destination to public IP addresses only (HTTPS on port
      *     443, a DNS hostname, no proxy, no HostConnector). Redirects are
      *     never followed in either mode. Pass false explicitly for internal
@@ -188,19 +179,19 @@ class ZanCurl
     public function sendRequest(
         #[SensitiveParameter] string $url,
         CurlRequestType $requestType = CurlRequestType::GET,
-        ?array $postFields = null,
+        ?array $fields = null,
         ?string $binaryPayload = null,
         array $customOptions = [],
         array $customHeaders = [],
         int $maxReturnBytes = 10_000_000,
         ?callable $streamCallback = null,
-        bool $publicDestinationOnly = true,
+        bool $publicAddressesOnly = true,
     ): CurlResponse {
         return $this->send(
             request: new CurlRequest(
                 url: $url,
                 requestType: $requestType,
-                postFields: $postFields,
+                fields: $fields,
                 binaryPayload: $binaryPayload,
                 customOptions: $customOptions,
                 customHeaders: $customHeaders,
@@ -208,7 +199,7 @@ class ZanCurl
                 streamCallback: $streamCallback === null
                     ? null
                     : $streamCallback(...),
-                publicDestinationOnly: $publicDestinationOnly,
+                publicAddressesOnly: $publicAddressesOnly,
             ),
         );
     }
@@ -346,9 +337,9 @@ class ZanCurl
     ): ?CurlResponse {
         $url = $request->url;
         $requestType = $request->requestType;
-        $postFields = $request->postFields;
+        $fields = $request->fields;
         $binaryPayload = $request->binaryPayload;
-        $publicDestinationOnly = $request->publicDestinationOnly;
+        $publicAddressesOnly = $request->publicAddressesOnly;
         // Used only if the request is rejected locally before anything is sent.
         $curlResponse = new CurlResponse(requestNeverSent: true);
         $this->streamCallback = $request->streamCallback;
@@ -357,7 +348,7 @@ class ZanCurl
         $headers = [];
 
         if (
-            !$publicDestinationOnly
+            !$publicAddressesOnly
             && !filter_var(value: $url, filter: FILTER_VALIDATE_URL)
         ) {
             $curlResponse->errorMessage = 'The URL provided is not valid.';
@@ -377,8 +368,8 @@ class ZanCurl
             !$sendsBytes
             && $requestType !== CurlRequestType::GET
             && $requestType !== CurlRequestType::DELETE;
-        if ($postFields === null && $sendsFields) {
-            $curlResponse->errorMessage = 'Post fields are required for this request type.';
+        if ($fields === null && $sendsFields) {
+            $curlResponse->errorMessage = 'Fields are required for this request type.';
             return $curlResponse;
         }
 
@@ -413,13 +404,13 @@ class ZanCurl
                 break;
             case CurlRequestType::POST_MULTIPART:
                 $headers[] = 'Content-Type: multipart/form-data';
-                $options[CURLOPT_POSTFIELDS] = $postFields;
+                $options[CURLOPT_POSTFIELDS] = $fields;
                 break;
             case CurlRequestType::POST_URLENCODED:
                 $headers[] = 'Content-Type: application/x-www-form-urlencoded';
                 $options[CURLOPT_POSTFIELDS] =
                     http_build_query(
-                        data: $postFields,
+                        data: $fields,
                     );
                 break;
             case CurlRequestType::PATCH_JSON:
@@ -427,7 +418,7 @@ class ZanCurl
             case CurlRequestType::POST_JSON:
                 $headers[] = 'Content-Type: application/json';
                 $options[CURLOPT_POSTFIELDS] = json_encode(
-                    value: $postFields,
+                    value: $fields,
                     flags: JSON_UNESCAPED_SLASHES
                         | JSON_UNESCAPED_UNICODE
                         | JSON_INVALID_UTF8_SUBSTITUTE,
@@ -477,7 +468,7 @@ class ZanCurl
         }
 
         $connector = self::$hostConnector;
-        $connected = $connector === null || $publicDestinationOnly
+        $connected = $connector === null || $publicAddressesOnly
             ? null
             : $this->connectedUrl(
                 url: $url,
@@ -487,33 +478,41 @@ class ZanCurl
             $headers[] = 'Host: ' . $connected->host;
         }
         $options[CURLOPT_URL] = $connected->url ?? $url;
-        $connectorHeaders = $connector === null ? [] : $connector->headers();
         // Attach connector headers (overriding caller headers) for any managed hostname,
         // including public-destination-only requests that route to the public IP address.
-        $carriesConnectorHeaders =
-            $connectorHeaders !== []
-            && (
-                $connected !== null
-                || (
-                    $publicDestinationOnly
-                    && self::connectorServes(url: $url, connector: $connector)
-                )
-            );
+        $connectorHeaders = match (true) {
+            $connected !== null => $connector->headers(host: $connected->host),
+            $connector !== null && $publicAddressesOnly => self::headersIfServed(url: $url, connector: $connector),
+            default => [],
+        };
         $options[CURLOPT_HTTPHEADER] = $this->buildCurlHeaders(
             defaultHeaders: $headers,
-            customHeaders: $carriesConnectorHeaders
-                ? array_replace(
-                    $request->customHeaders,
-                    $connectorHeaders,
-                ) : $request->customHeaders,
+            customHeaders: array_replace(
+                $request->customHeaders,
+                $connectorHeaders,
+            ),
         );
         $options = array_replace($options, $request->customOptions);
         if ($connected !== null) {
-            $options = array_replace($options, $connector->curlOptions());
+            $options = array_replace($options, $connector->curlOptions(host: $connected->host));
         }
 
-        if ($publicDestinationOnly) {
-            $publicOptions = $this->publicDestinationOptions($url);
+        if ($publicAddressesOnly) {
+            $connectSeconds = self::limitSeconds(
+                options: $options,
+                seconds: CURLOPT_CONNECTTIMEOUT,
+                milliseconds: CURLOPT_CONNECTTIMEOUT_MS,
+            );
+            $totalSeconds = self::limitSeconds(
+                options: $options,
+                seconds: CURLOPT_TIMEOUT,
+                milliseconds: CURLOPT_TIMEOUT_MS,
+            );
+            // Zero is cURL's "not set": 300 s to connect, and no total limit.
+            $connectSeconds = $connectSeconds > 0 ? $connectSeconds : 300.0;
+            $lookupSeconds = $totalSeconds > 0 ? min($connectSeconds, $totalSeconds) : $connectSeconds;
+            $asked = microtime(as_float: true);
+            $publicOptions = $this->publicDestinationOptions(url: $url, answerBy: $asked + $lookupSeconds);
             if ($publicOptions->errorMessage !== null) {
                 $curlResponse->errorMessage =
                     'Public destination '
@@ -526,6 +525,13 @@ class ZanCurl
             $options[CURLOPT_PROXY] = '';
             $options[CURLOPT_PRE_PROXY] = '';
             $options[CURLOPT_RESOLVE] = [$publicOptions->curlResolveEntry];
+            // Both limits count the lookup: cURL gets what is left of them.
+            $spent = microtime(as_float: true) - $asked;
+            unset($options[CURLOPT_CONNECTTIMEOUT], $options[CURLOPT_TIMEOUT]);
+            $options[CURLOPT_CONNECTTIMEOUT_MS] = max(1, (int)(($connectSeconds - $spent) * 1000));
+            $options[CURLOPT_TIMEOUT_MS] = $totalSeconds > 0
+                ? max(1, (int)(($totalSeconds - $spent) * 1000))
+                : 0;
         }
 
         if (!curl_setopt_array(handle: $this->curl, options: $options)) {
@@ -537,6 +543,25 @@ class ZanCurl
             return $curlResponse;
         }
         return null;
+    }
+
+    /**
+     * A time limit as `$options` set it, in seconds; the later of its two
+     * spellings wins, as cURL applies them.
+     *
+     * @param array<int, mixed> $options
+     */
+    private static function limitSeconds(array $options, int $seconds, int $milliseconds): float
+    {
+        $limit = 0.0;
+        foreach ($options as $option => $value) {
+            if ($option === $seconds) {
+                $limit = (float)$value;
+            } elseif ($option === $milliseconds) {
+                $limit = (float)$value / 1000;
+            }
+        }
+        return $limit;
     }
 
     /**
@@ -592,17 +617,27 @@ class ZanCurl
         return $curlResponse;
     }
 
-    /** Returns true if `$url`'s hostname is managed by `$connector`, regardless of scheme or port. */
-    private static function connectorServes(
+    /**
+     * The headers `$connector` adds for `$url`'s hostname, if it manages that
+     * hostname, regardless of scheme or port. The headers are asked for first:
+     * most connectors add none, and then nothing is looked up.
+     *
+     * @return array<string, string>
+     */
+    private static function headersIfServed(
         #[SensitiveParameter] string $url,
         HostConnector $connector,
-    ): bool {
+    ): array {
         try {
             $host = new Uri($url)->getHost();
         } catch (InvalidUriException) {
-            return false;
+            return [];
         }
-        return $host !== null && $connector->baseUrlFor(host: $host) !== null;
+        if ($host === null) {
+            return [];
+        }
+        $headers = $connector->headers(host: $host);
+        return $headers !== [] && $connector->baseUrlFor(host: $host) !== null ? $headers : [];
     }
 
     /**
@@ -654,10 +689,11 @@ class ZanCurl
      * rather than IP literal) and resolves it to pinned public IP addresses.
      * Results are cached by hostname only so signed URLs or tokens in query
      * strings are never stored, and the normalized URL is sent with that
-     * hostname pinned in cURL.
+     * hostname pinned in cURL. A lookup stops at `$answerBy`.
      */
     private function publicDestinationOptions(
         #[SensitiveParameter] string $url,
+        float $answerBy,
     ): PublicDestinationOptions {
         try {
             $uri = new Uri($url);
@@ -705,7 +741,7 @@ class ZanCurl
             );
         }
 
-        $resolved = new ZanDns(cache: $this->cache)->addresses(hostname: $host);
+        $resolved = new ZanDns(cache: $this->cache)->addresses(hostname: $host, answerBy: $answerBy);
         if ($resolved->failure !== null) {
             return PublicDestinationOptions::unresolved(
                 errorMessage: $resolved->failure,
@@ -898,49 +934,6 @@ class ZanCurl
         }
 
         return $len;
-    }
-
-    public function getAllReturnHeaders(): array
-    {
-        return $this->returnHeaders;
-    }
-
-    public function getReturnHeader(string $name): string|array|null
-    {
-        $name = strtolower(string: trim(string: $name));
-        return $this->returnHeaders[$name] ?? null;
-    }
-
-    public function getCacheExpirationSec(): int
-    {
-        $value = $this->getReturnHeader(name: 'Cache-Control');
-        if (empty($value) || is_array(value: $value)) {
-            return 0;
-        }
-
-        // Split by comma, normalize whitespace
-        $parts = array_map(
-            callback: 'trim',
-            array: explode(
-                separator: ',',
-                string: $value,
-            ),
-        );
-
-        foreach ($parts as $part) {
-            // Look for max-age=NNN
-            if (stripos(haystack: $part, needle: 'max-age=') === 0) {
-                $seconds = substr(string: $part, offset: 8); // after "max-age="
-                $seconds = trim(string: $seconds);
-
-                // Ensure it's a valid integer
-                if (ctype_digit(text: $seconds)) {
-                    return (int)$seconds;
-                }
-            }
-        }
-
-        return 0;
     }
 
     /**
