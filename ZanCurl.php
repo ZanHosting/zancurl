@@ -42,6 +42,7 @@ use function explode;
 use function filter_var;
 use function http_build_query;
 use function implode;
+use function inet_ntop;
 use function inet_pton;
 use function is_array;
 use function is_int;
@@ -54,9 +55,11 @@ use function ord;
 use function rtrim;
 use function spl_object_id;
 use function str_contains;
+use function str_starts_with;
 use function stripos;
 use function strlen;
 use function strtolower;
+use function substr;
 use function trim;
 use function ucfirst;
 use const CURLE_COULDNT_CONNECT;
@@ -122,6 +125,8 @@ class ZanCurl
     private const int PUBLIC_DNS_CACHE_MAX_SEC = 600;
     /** Keyed by hostname only so query strings (which may hold signed URLs or tokens) are never cached. */
     private const string PUBLIC_DESTINATION_CACHE_PREFIX = 'ZanCURL:public-destination:v2:';
+    /** 64:ff9b::/96 (RFC 6052): the IPv4 address follows these twelve bytes. */
+    private const string NAT64_PREFIX = "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00";
 
     private array $returnHeaders = [];
     private int $maxReturnBytes;
@@ -753,10 +758,14 @@ class ZanCurl
         foreach ($resolved->addresses as $resolvedAddress) {
             $address = $resolvedAddress->address;
             $binary = inet_pton($address);
+            // A network that reaches IPv4 through NAT64 connects to the IPv4 address at the end.
+            $reached = $binary !== false && str_starts_with(haystack: $binary, needle: self::NAT64_PREFIX)
+                ? substr(string: $binary, offset: strlen(self::NAT64_PREFIX))
+                : $binary;
             $invalidIp =
-                $binary === false
+                $reached === false
                 || filter_var(
-                    value: $address,
+                    value: inet_ntop($reached),
                     filter: FILTER_VALIDATE_IP,
                     options: FILTER_FLAG_GLOBAL_RANGE,
                 ) === false;
@@ -766,14 +775,17 @@ class ZanCurl
                 );
             }
 
-            $isMulticast = match (strlen($binary)) {
-                4 => ord($binary[0]) >= 224 && ord($binary[0]) <= 239,
-                16 => ord($binary[0]) === 255,
-                default => false,
-            };
-            if ($isMulticast) {
+            $firstByte = ord($reached[0]);
+            $isIpv6 = strlen($reached) === 16;
+            if ($isIpv6 ? $firstByte === 255 : $firstByte >= 224 && $firstByte <= 239) {
                 return PublicDestinationOptions::refused(
                     errorMessage: 'DNS answer is a multicast address.',
+                );
+            }
+            // All public IPv6 addresses are in 2000::/3, and the filter above lets a few others through.
+            if ($isIpv6 && ($firstByte & 0b1110_0000) !== 0b0010_0000) {
+                return PublicDestinationOptions::refused(
+                    errorMessage: 'DNS answer is an invalid IP.',
                 );
             }
 

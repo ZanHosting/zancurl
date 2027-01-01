@@ -53,7 +53,7 @@ $maxAge = $response->maxAgeSeconds(); // Cache-Control max-age, or 0
 
 ### Public-destination pinning
 
-`publicAddressesOnly` is `true` by default, so `ZanCurl` connects only to public destinations. It verifies that the URL uses HTTPS on port 443 with a DNS hostname (not an IP literal), resolves the hostname through `ZanDns`, checks that every resolved address is a global non-multicast IP, bypasses proxies, skips `HostConnector` rewrites, and pins the validated IP addresses with `CURLOPT_RESOLVE`. This default protects your service when a URL comes from untrusted or user-supplied input. Redirects are never followed, regardless of this setting. **If you need to call your own service at a private or internal address, explicitly pass `publicAddressesOnly: false`.**
+`publicAddressesOnly` is `true` by default, so `ZanCurl` connects only to public destinations. It verifies that the URL uses HTTPS on port 443 with a DNS hostname (not an IP literal), resolves the hostname through `ZanDns`, checks that every resolved address is a global non-multicast IP (for a NAT64 address in `64:ff9b::/96`, the IPv4 address inside it), bypasses proxies, skips `HostConnector` rewrites, and pins the validated IP addresses with `CURLOPT_RESOLVE`. This default protects your service when a URL comes from untrusted or user-supplied input. Redirects are never followed, regardless of this setting. **If you need to call your own service at a private or internal address, explicitly pass `publicAddressesOnly: false`.**
 
 ```php
 <?php
