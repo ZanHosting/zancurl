@@ -184,10 +184,10 @@ class ZanCurl
     public function sendRequest(
         #[SensitiveParameter] string $url,
         CurlRequestType $requestType = CurlRequestType::GET,
-        ?array $fields = null,
-        ?string $binaryPayload = null,
-        array $customOptions = [],
-        array $customHeaders = [],
+        #[SensitiveParameter] ?array $fields = null,
+        #[SensitiveParameter] ?string $binaryPayload = null,
+        #[SensitiveParameter] array $customOptions = [],
+        #[SensitiveParameter] array $customHeaders = [],
         int $maxReturnBytes = 10_000_000,
         ?callable $streamCallback = null,
         bool $publicAddressesOnly = true,
@@ -413,10 +413,10 @@ class ZanCurl
                 break;
             case CurlRequestType::POST_URLENCODED:
                 $headers[] = 'Content-Type: application/x-www-form-urlencoded';
-                $options[CURLOPT_POSTFIELDS] =
-                    http_build_query(
-                        data: $fields,
-                    );
+                $options[CURLOPT_POSTFIELDS] = http_build_query(
+                    data: $fields,
+                    arg_separator: '&',
+                );
                 break;
             case CurlRequestType::PATCH_JSON:
             case CurlRequestType::PUT_JSON:
@@ -833,7 +833,7 @@ class ZanCurl
      */
     private function buildCurlHeaders(
         array $defaultHeaders,
-        array $customHeaders,
+        #[SensitiveParameter] array $customHeaders,
     ): array {
         $custom = [];
         foreach ($customHeaders as $key => $value) {
@@ -856,7 +856,7 @@ class ZanCurl
      *
      * @return array
      */
-    private function mergeHeaders(array $defaults, array $custom): array
+    private function mergeHeaders(array $defaults, #[SensitiveParameter] array $custom): array
     {
         $normalized = [];
 
